@@ -1,0 +1,45 @@
+name: Hourly Plaza Bonaire Check
+
+on:
+  schedule:
+    # Runs at minute 15 of every hour (UTC)
+    - cron: '15 * * * *'
+  # Allows manual test runs anytime from the Actions tab
+  workflow_dispatch:
+
+jobs:
+  check-hotel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install playwright twilio
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Run availability check
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_FROM_NUMBER: ${{ secrets.TWILIO_FROM_NUMBER }}
+          ALERT_PHONE: ${{ secrets.ALERT_PHONE }}
+        run: python check_plaza.py
+
+      - name: Upload screenshot of check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-screenshot
+          path: last_check.png
+          retention-days: 3
