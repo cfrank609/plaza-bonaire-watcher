@@ -9,12 +9,6 @@ CHECK_IN = "2026-12-26"
 CHECK_OUT = "2027-01-01"
 ADULTS = 4
 
-# Direct pre-filled booking search URL for Dec 26, 2026 - Jan 1, 2027 (4 adults)
-BOOKING_DEEP_LINK = (
-    f"https://www.plazaresortbonaire.com/en/rooms-suites"
-    f"?arrival={CHECK_IN}&departure={CHECK_OUT}&adults={ADULTS}"
-)
-
 # Send daily heartbeat email during this UTC hour (13 UTC = 8:00 AM EST)
 HEARTBEAT_UTC_HOUR = 13
 
@@ -58,35 +52,58 @@ def check_availability():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(
-            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            viewport={"width": 1440, "height": 900},
+            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         )
         page = context.new_page()
 
         print(f"[{now_utc.isoformat()}] Opening {RESORT_URL}...")
-        page.goto(RESORT_URL, wait_until="networkidle", timeout=60000)
+        page.goto(RESORT_URL, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(4000)
 
-        # Dismiss cookie banner if present
-        for btn_text in ["Accept", "Agree", "Accept all", "OK"]:
+        # 1. Dismiss cookie consent overlay if present
+        for btn_text in ["Accept all", "Accept", "Agree", "Allow all", "OK"]:
             try:
-                page.get_by_role("button", name=btn_text, exact=False).first.click(timeout=2000)
-                break
+                btn = page.get_by_role("button", name=btn_text, exact=False).first
+                if btn.is_visible(timeout=1500):
+                    btn.click()
+                    page.wait_for_timeout(1500)
+                    break
             except Exception:
                 pass
 
-        # Click 'Show availability' widget on Van der Valk Plaza Resort Bonaire
-        try:
-            page.get_by_text("Show availability", exact=False).first.click(timeout=5000)
-            page.wait_for_timeout(4000)
-        except Exception:
-            print("Could not click initial availability button directly; navigating to booking link.")
+        # 2. Click the primary Book / Check Availability trigger on the homepage
+        clicked_booking = False
+        for trigger_text in ["Book now", "Check availability", "Show availability", "Book", "Search"]:
+            try:
+                el = page.get_by_text(trigger_text, exact=False).first
+                if el.is_visible(timeout=2000):
+                    el.click()
+                    clicked_booking = True
+                    page.wait_for_timeout(4000)
+                    break
+            except Exception:
+                pass
 
-        # Navigate directly to booking search parameters if form interaction doesn't redirect
-        if "booking" not in page.url and "reserve" not in page.url:
-            page.goto(BOOKING_DEEP_LINK, wait_until="networkidle", timeout=60000)
-            page.wait_for_timeout(5000)
+        if not clicked_booking:
+            print("No booking trigger clicked on homepage; capturing homepage state.")
+
+        # 3. Try filling date/guest inputs if the booking bar or engine opened
+        try:
+            # Look for Van der Valk / SynXis / Mews booking parameters or date inputs
+            url_with_params = page.url
+            if "?" not in url_with_params and ("book" in url_with_params.lower() or "valk" in url_with_params.lower()):
+                page.goto(
+                    f"{url_with_params}?arrival={CHECK_IN}&departure={CHECK_OUT}&adults={ADULTS}",
+                    wait_until="domcontentloaded",
+                    timeout=60000,
+                )
+                page.wait_for_timeout(4000)
+        except Exception as e:
+            print(f"Parameter navigation skipped: {e}")
 
         body_text = page.inner_text("body").lower()
-        direct_booking_url = page.url if ("booking" in page.url or "reserve" in page.url) else BOOKING_DEEP_LINK
+        final_url = page.url if "404" not in body_text else RESORT_URL
 
         unavailable_phrases = [
             "no rooms available",
@@ -94,6 +111,7 @@ def check_availability():
             "sold out",
             "not available for the selected dates",
             "geen kamers beschikbaar",
+            "page not found",
         ]
 
         available_phrases = [
@@ -104,12 +122,14 @@ def check_availability():
             "junior suite",
             "grand suite",
             "penthouse",
+            "lagoon view",
+            "ocean view",
         ]
 
         is_sold_out = any(phrase in body_text for phrase in unavailable_phrases)
         has_room_cards = any(phrase in body_text for phrase in available_phrases)
 
-        # Save a screenshot artifact so you can inspect what the script saw
+        # Save screenshot artifact for inspection
         page.screenshot(path="last_check.png", full_page=True)
         browser.close()
 
@@ -118,24 +138,24 @@ def check_availability():
                 f"ROOM FOUND at Van der Valk Plaza Resort Bonaire!\n\n"
                 f"Dates: {CHECK_IN} to {CHECK_OUT}\n"
                 f"Guests: {ADULTS} adults\n\n"
-                f"Book directly here:\n{direct_booking_url}\n"
+                f"Book directly here:\n{final_url}\n"
             )
             sms_body = (
                 f"Plaza Resort Bonaire room open ({CHECK_IN} to {CHECK_OUT}, {ADULTS} guests)! "
-                f"Book now: {direct_booking_url}"
+                f"Book now: {final_url}"
             )
             print(email_body)
             send_email("Plaza Resort Bonaire Availability Found (Dec 26 - Jan 1)!", email_body)
             send_sms(sms_body)
         else:
-            print("No availability detected on this run.")
+            print(f"No availability detected on this run. Landed on: {final_url}")
             if now_utc.hour == HEARTBEAT_UTC_HOUR:
                 status_body = (
                     f"Daily Monitor Status: Active\n"
                     f"Checked at: {now_utc.strftime('%Y-%m-%d %H:%M UTC')}\n"
                     f"Dates: {CHECK_IN} to {CHECK_OUT} ({ADULTS} adults)\n"
                     f"Result: Still sold out / no open rooms detected.\n"
-                    f"Booking page link: {direct_booking_url}\n\n"
+                    f"Resort link: {final_url}\n\n"
                     f"Hourly checks will continue automatically."
                 )
                 send_email("Daily Status: Plaza Resort Bonaire Monitor Active (Sold Out)", status_body)
