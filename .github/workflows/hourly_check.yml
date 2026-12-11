@@ -2,9 +2,7 @@ name: Hourly Plaza Bonaire Check
 
 on:
   schedule:
-    # Runs at minute 15 of every hour (UTC)
     - cron: '15 * * * *'
-  # Allows manual test runs anytime from the Actions tab
   workflow_dispatch:
 
 jobs:
@@ -12,10 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
@@ -38,7 +36,7 @@ jobs:
 
       - name: Upload screenshot of check
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: browser-screenshot
           path: last_check.png
