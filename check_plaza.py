@@ -14,9 +14,13 @@ HEARTBEAT_UTC_HOUR = 13
 
 
 def send_email(subject: str, body: str):
-    gmail_user = os.environ["GMAIL_USER"]
-    gmail_pass = os.environ["GMAIL_APP_PASSWORD"]
-    recipient = os.environ["ALERT_EMAIL"]
+    gmail_user = os.environ.get("GMAIL_USER")
+    gmail_pass = os.environ.get("GMAIL_APP_PASSWORD")
+    recipient = os.environ.get("ALERT_EMAIL")
+
+    if not all([gmail_user, gmail_pass, recipient]):
+        print("Missing one or more email secrets (GMAIL_USER, GMAIL_APP_PASSWORD, ALERT_EMAIL); skipping email.")
+        return
 
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -88,9 +92,8 @@ def check_availability():
         if not clicked_booking:
             print("No booking trigger clicked on homepage; capturing homepage state.")
 
-        # 3. Try filling date/guest inputs if the booking bar or engine opened
+        # 3. Try filling date/guest parameters if the booking engine opened
         try:
-            # Look for Van der Valk / SynXis / Mews booking parameters or date inputs
             url_with_params = page.url
             if "?" not in url_with_params and ("book" in url_with_params.lower() or "valk" in url_with_params.lower()):
                 page.goto(
@@ -104,6 +107,10 @@ def check_availability():
 
         body_text = page.inner_text("body").lower()
         final_url = page.url if "404" not in body_text else RESORT_URL
+
+        # Save screenshot artifact BEFORE closing browser so it always exists even if checks fail
+        page.screenshot(path="last_check.png", full_page=True)
+        browser.close()
 
         unavailable_phrases = [
             "no rooms available",
@@ -128,10 +135,6 @@ def check_availability():
 
         is_sold_out = any(phrase in body_text for phrase in unavailable_phrases)
         has_room_cards = any(phrase in body_text for phrase in available_phrases)
-
-        # Save screenshot artifact for inspection
-        page.screenshot(path="last_check.png", full_page=True)
-        browser.close()
 
         if has_room_cards and not is_sold_out:
             email_body = (
